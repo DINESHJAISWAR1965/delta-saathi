@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="hi-Latn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Delta Saathi</title>
+<style>
+:root{--bg:#071216;--card:#0e1d23;--ln:#1f5560;--c:#3fe0e8;--tx:#eaf6f6;--mu:#8fadb0;--g:#22c99a;--r:#ff5d6c;--y:#ffd24a;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:1100px;margin:auto;padding:14px}h1{margin:6px 0;color:var(--c)}h3{margin:0 0 8px;color:var(--c)}
+.card{background:var(--card);border:1px solid var(--ln);border-radius:10px;padding:14px;margin:12px 0;overflow-x:auto}
+.drop{border:2px dashed var(--ln)}img{max-width:100%}
+.f{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+label{font-size:12px;color:var(--mu)}input{width:100%;background:var(--bg);color:var(--tx);border:1px solid var(--ln);border-radius:6px;padding:7px;font-size:15px}
+input.miss{border-color:var(--y)}
+button{background:var(--c);color:#04181b;border:0;border-radius:8px;padding:10px 16px;font-weight:700;cursor:pointer;margin:8px 8px 0 0}
+table{width:100%;border-collapse:collapse}td,th{border:1px solid var(--ln);padding:6px 10px;text-align:left}th{color:var(--c)}
+.BUY{color:var(--g)}.SELL{color:var(--r)}.HOLD{color:var(--y)}.big{font-size:38px;font-weight:800;margin:0}.mu{color:var(--mu)}
+.now{background:var(--ln);font-weight:700}
+</style></head><body><main>
+<h1>Delta Saathi</h1>
+<div class="mu">Footprint chart ki pic lagaiye. Pic aapke browser mein hi padhi jaati hai.</div>
+<div class="card drop"><p>Screenshot chunein, yahan kheench kar chhodein, ya Ctrl+V dabayein.</p><input type="file" id="file" accept="image/*"></div>
+<div class="card" id="msg">Poori pic lagayein: upar symbol aur daayin taraf dashboard dikhna chahiye.</div>
+<div class="card" id="form" hidden><h3>Number jaanchein aur sudharein</h3><div class="f" id="fields"></div>
+<p class="mu">Peele khane padhe nahi gaye.</p><button id="go">Sahi hai, report banao</button></div>
+<div id="report"></div>
+<div class="card"><h3>Saved data</h3><button id="csv">CSV download</button><button id="json">Backup (JSON) download</button>
+<p>Backup wapas lagayein: <input type="file" id="restore" accept=".json"></p></div>
+<div class="card mu"><b>CONCEPT: DINESH JAISWAR, BCUBE INVESTMENT</b> (7000816068)<br>Written &amp; developed with Claude AI. Sirf seekhne ke liye, buy/sell/hold ki salah nahi. Hum SEBI registered nahi hain.</div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script>
+const $=i=>document.getElementById(i),KEY='deltaSaathi';
+const F=[['symbol','Symbol'],['timeframe','Timeframe'],['chart_time','Chart time'],['price','Current price'],['open','Open'],['high','High'],['low','Low'],['volume','Candle volume'],['delta','Candle delta'],['row_buy','Price row BUY'],['row_sell','Price row SELL'],['db_volume','Table Volume'],['db_delta','Table Delta'],['cvd','CVD'],['vol_sma','Vol/SMA21'],['r2','Resistance 2'],['r1','Resistance 1'],['s1','Support 1'],['s2','Support 2'],['poc','POC (pichhla din)'],['vah','VAH (pichhla din)'],['val','VAL (pichhla din)'],['big_trend','Bada TFM (UP/DOWN)'],['tfm_delta','TFM Delta'],['sthiti','Sthiti']];
+const TEXT=['symbol','timeframe','chart_time','big_trend','sthiti'];
+let pic,worker,mem=[];
+const num=v=>{const m=String(v??'').replace(/,/g,'').replace(/[−—]/g,'-').trim().toUpperCase().match(/^([+-]?\d*\.?\d+)\s*(K|L|M|X)?$/);return m?m[1]*({K:1e3,L:1e5,M:1e6}[m[2]]||1):null};
+const show=v=>v==null||v===''?'-':typeof v=='number'?(Math.abs(v)>=1e5?(v/1e5).toFixed(2)+' L':v.toLocaleString('en-IN',{maximumFractionDigits:2})):String(v).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const load=()=>{try{return JSON.parse(localStorage.getItem(KEY))||mem}catch(e){return mem}};
+const store=a=>{mem=a;try{localStorage.setItem(KEY,JSON.stringify(a))}catch(e){alert('Browser mein save nahi hua. Backup download karein.')}};
+
+// pic ka tukda: ulta (safed par kaala), bada; grid=true ho to table ki lakeerein mitao
+function crop(x,y,w,h,s,grid){const c=document.createElement('canvas');c.width=w*s;c.height=h*s;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(pic,x,y,w,h,0,0,c.width,c.height);
+ const d=g.getImageData(0,0,c.width,c.height),p=d.data,W=c.width,H=c.height,row=new Array(H).fill(0),col=new Array(W).fill(0),cy=i=>p[i]<110&&p[i+1]>110&&p[i+2]>130;
+ if(grid)for(let j=0;j<H;j++)for(let i=0;i<W;i++)if(cy((j*W+i)*4)){row[j]++;col[i]++}
+ for(let j=0;j<H;j++)for(let i=0;i<W;i++){const n=(j*W+i)*4,line=grid&&(row[j]>W*.5||col[i]>H*.5),v=line?255:255-Math.max(p[n],p[n+1],p[n+2]);p[n]=p[n+1]=p[n+2]=v}
+ g.putImageData(d,0,0);return c}
+async function ocr(c,psm){await worker.setParameters({tessedit_pageseg_mode:String(psm)});return (await worker.recognize(c)).data}
+// cyan frame wali tables dhoondo
+function tables(){const c=document.createElement('canvas'),W=c.width=pic.width,H=c.height=pic.height,g=c.getContext('2d',{willReadFrequently:true});g.drawImage(pic,0,0);
+ const p=g.getImageData(0,0,W,H).data,T=[];
+ for(let y=0;y<H;y++){let a=-1,best=[0,0];for(let x=Math.floor(W*.6);x<=W;x++){const n=(y*W+x)*4,on=x<W&&p[n]<110&&p[n+1]>130&&p[n+2]>150;if(on&&a<0)a=x;if(!on&&a>=0){if(x-a>best[1]-best[0])best=[a,x];a=-1}}
+  const[l,r]=best;if(r-l<W*.06)continue;let t=T.find(t=>Math.abs(t.l-l)<8&&Math.abs(t.r-r)<8&&y-t.b<W*.03);if(t){t.b=y;t.n++}else T.push({l,r,t:y,b:y,n:1})}
+ return T.filter(t=>t.n>2)}
+const NUMRE='([+-]?\\d[\\d,]*\\.?\\d*\\s?[KLMx]?)';
+const DB=[['tfm_delta','tfm\\s*delta(?:\\s*\\(.*?\\))?'],['db_volume','^\\W*volume'],['db_delta','^\\W*delta(?:\\s*\\(.*?\\))?'],['cvd','cvd(?:\\s*\\(.*?\\))?'],['vol_sma','sma\\s*21'],['r2','resistance\\s*2'],['r1','resistance\\s*[1Il|]'],['s1','support\\s*[1Il|]'],['s2','support\\s*2'],['poc','^\\W*poc'],['vah','^\\W*vah'],['val','^\\W*val\\b']];
+function parseTables(text,r){for(const l of text.split('\n')){for(const[k,re]of DB){const m=l.match(new RegExp(re+'[^\\d+-]*'+NUMRE,'i'));if(m&&!r[k]){r[k]=m[1].trim();break}}
+ let m=l.match(/bada\s*tfm.*?\b(UP|DOWN)\b/i);if(m)r.big_trend=m[1].toUpperCase();m=l.match(/STHITI\W+([A-Z]+)/i);if(m)r.sthiti=m[1].toUpperCase()}}
+
+async function read(){const r={},W=pic.width,H=pic.height,k=W/2576,T=tables();
+ for(const t of T)parseTables((await ocr(crop(t.l,t.t,t.r-t.l,t.b-t.t+1,4/Math.max(1,k),true),6)).text,r);
+ const top=(await ocr(crop(0,0,W*.4,62*k,3/k),6)).text;
+ let m=top.match(/(\d{1,2} \w{3} \d{4}),? (\d{1,2})[:.](\d\d)/);if(m)r.chart_time=m[1]+' '+m[2]+':'+m[3];
+ m=top.match(/([A-Z][A-Z0-9&-]{2,})\W+(1|3|5|15|30|60|D|W)\W+NSE/);if(m){r.symbol=m[1];r.timeframe=m[2]}
+ for(const[key,t]of[['open','O'],['high','H'],['low','L'],['price','C']]){m=top.match(new RegExp('(?<![A-Z])'+t+'\\s?(\\d[\\d,]*\\.\\d\\d)'));if(m)r[key]=m[1]}
+ const words=async(x,y,w,h,s,psm=11)=>(await ocr(crop(x,y,w,h,s),psm)).words.map(o=>({t:o.text.trim(),x:x+(o.bbox.x0+o.bbox.x1)/2/s,y:y+(o.bbox.y0+o.bbox.y1)/2/s}));
+ // sabse daayin candle
+ const right=T.length?Math.min(...T.map(t=>t.l)):W*.9;
+ const v=(await words(W*.55,0,right-W*.55,H*.72,2/k)).filter(o=>/^volume$/i.test(o.t)).sort((a,b)=>b.x-a.x)[0];
+ if(v){for(const[key,dx]of[['volume',0],['delta',51]]){const x=v.x+(dx-30)*k,t=(await ocr(crop(x,v.y+6*k,60*k,17*k,6/k),7)).text.replace(/\s/g,''),n=t.match(/\d+\.?\d*[KLM]?/);
+   if(n){let s=n[0];if(key=='delta'){const c=crop(x,v.y+6*k,60*k,17*k,1),g=c.getContext('2d');g.drawImage(pic,x,v.y+6*k,60*k,17*k,0,0,c.width,c.height);const p=g.getImageData(0,0,c.width,c.height).data;let red=0,gr=0;for(let i=0;i<p.length;i+=4){if(p[i]>150&&p[i+1]<110)red++;if(p[i+1]>110&&p[i]<90)gr++}if(red>gr)s='-'+s}r[key]=s}}
+  // price axis se current price ki row
+  const ax=(await words(W*.95,H*.04,W*.05,H*.66,3/k)).filter(o=>/^\d[\d,]*\.\d\d$/.test(o.t)).map(o=>[o.y,num(o.t)]),price=num(r.price);
+  const sl=[];ax.forEach((a,i)=>ax.slice(i+1).forEach(b=>Math.abs(b[0]-a[0])>5&&sl.push((b[1]-a[1])/(b[0]-a[0]))));
+  if(price&&ax.length>2){const med=a=>a.sort((p,q)=>p-q)[a.length>>1],s=med(sl),c=med(ax.map(a=>a[1]-s*a[0])),y=(price-c)/s;
+   for(const[key,dx]of[['row_sell',0],['row_buy',51]]){const o=(await words(v.x+(dx-24)*k,y-28*k,48*k,56*k,5/k)).filter(o=>/^\d+\.\d\d[KLM]?$/.test(o.t)).sort((a,b)=>Math.abs(a.y-y)-Math.abs(b.y-y))[0];if(o)r[key]=o.t}}}
+ return r}
+
+function form(r){$('fields').innerHTML=F.map(([k,l])=>'<div><label for="i_'+k+'">'+l+'</label><input id="i_'+k+'" value="'+(r[k]?show(String(r[k])):'')+'" class="'+(r[k]?'':'miss')+'"></div>').join('');$('form').hidden=false}
+async function start(file){if(!file)return;$('report').innerHTML='';$('form').hidden=true;
+ const url=await new Promise(ok=>{const f=new FileReader();f.onload=()=>ok(f.result);f.readAsDataURL(file)});
+ pic=new Image();pic.src=url;await pic.decode();$('msg').textContent='Pic padh rahe hain, 20 se 60 second lag sakte hain...';
+ try{worker=worker||await Tesseract.createWorker('eng');const r=await read();form(r);$('msg').textContent='Padh liya. Har number chart se milayein.'}
+ catch(e){form({});$('msg').textContent='Pic padhi nahi gayi. Internet check karein ya number khud bharein. ('+(e.message||e)+')'}}
+$('file').onchange=e=>start(e.target.files[0]);
+addEventListener('paste',e=>{const i=[...e.clipboardData.items].find(x=>x.type.startsWith('image'));if(i)start(i.getAsFile())});
+addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>{e.preventDefault();start(e.dataTransfer.files[0])});
+
+const day=r=>{const d=new Date(String(r.chart_time).split(' ').slice(0,3).join(' '));return isNaN(d)?r.saved_at.slice(0,10):d.toLocaleDateString('en-CA')};
+const period=r=>{const d=day(r);if(r.timeframe!='W')return d;const x=new Date(d);x.setDate(x.getDate()-(x.getDay()+6)%7);return x.toLocaleDateString('en-CA')};
+function signal(r,prev){let score=0;const why=[],add=(n,t)=>{score+=n;why.push((n>0?'+':'')+n+'  '+t)},{price:p,delta:d,row_buy:b,row_sell:s}=r;
+ if(d)add(d>0?1:-1,'Candle delta '+(d>0?'plus':'minus'));
+ if(b!=null&&s!=null&&b+s>0){if(b>=2*s)add(1,'Current price par khareed 2 guna ya zyada');else if(s>=2*b)add(-1,'Current price par bikri 2 guna ya zyada')}
+ if(r.big_trend=='UP'||r.big_trend=='DOWN')add(r.big_trend=='UP'?1:-1,'Bada TFM '+r.big_trend);
+ if(p&&r.vah&&p>r.vah)add(1,'Bhaav VAH se upar');if(p&&r.val&&p<r.val)add(-1,'Bhaav VAL se neeche');
+ if(prev){if(r.cvd!=null&&prev.cvd!=null&&r.cvd!=prev.cvd)add(r.cvd>prev.cvd?1:-1,'CVD pichhli pic se '+(r.cvd>prev.cvd?'badha':'ghata'));
+  if(p&&prev.r1&&p>prev.r1)add(2,'Pichhla Resistance '+prev.r1+' toota');if(p&&prev.s1&&p<prev.s1)add(-2,'Pichhla Support '+prev.s1+' toota')}
+ let sig=score>=3?'BUY':score<=-3?'SELL':'HOLD';const hold=t=>{sig='HOLD';why.push(t+': HOLD')};
+ if(r.vol_sma!=null&&r.vol_sma<1&&sig!='HOLD')hold('Volume kamzor (SMA21 se kam)');
+ if(sig=='BUY'&&r.r1&&r.r1-p>=0&&r.r1-p<=p*.003)hold('Resistance bilkul paas');
+ if(sig=='SELL'&&r.s1&&p-r.s1>=0&&p-r.s1<=p*.003)hold('Support bilkul paas');
+ if(d==null||p==null)hold('Price ya delta nahi mila');return{sig,score,why}}
+
+const card=(t,b)=>'<div class="card"><h3>'+t+'</h3>'+b+'</div>';
+const table=(h,rows)=>'<table><tr>'+h.map(x=>'<th>'+x+'</th>').join('')+'</tr>'+rows.map(r=>'<tr'+(r.cls?' class="'+r.cls+'"':'')+'>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</table>';
+function spark(a,key,t){const v=a.map(x=>x[key]).filter(x=>x!=null);if(v.length<2)return card(t,'Kam se kam 2 pic chahiye.');const lo=Math.min(...v),h=Math.max(...v)-lo||1;
+ return card(t,'<svg viewBox="0 0 600 120" width="100%" height="70" preserveAspectRatio="none"><polyline fill="none" stroke="#3fe0e8" stroke-width="2" vector-effect="non-scaling-stroke" points="'+v.map((x,i)=>i*600/(v.length-1)+','+(110-(x-lo)*100/h)).join(' ')+'"/></svg>'+show(v[0])+' se '+show(v[v.length-1]))}
+function report(r,s,same){const p=r.price,out=[];
+ const say=[];if(r.delta!=null)say.push('Is candle mein '+(r.delta>0?'khareedar':'bechne wale')+' aage hain.');
+ if(r.vol_sma!=null)say.push('Volume ausat ka '+r.vol_sma+' guna hai'+(r.vol_sma<1?', yaani abhi dam kam hai.':r.vol_sma>1.5?', yaani zor ka hai.':'.'));
+ if(r.delta!=null&&r.db_delta!=null&&Math.abs(r.delta-r.db_delta)>Math.abs(r.delta)*.1)say.push('Dhyan: candle ka Delta '+show(r.delta)+' aur table ka '+show(r.db_delta)+' alag hain.');
+ out.push('<div class="card"><p class="big '+s.sig+'">'+s.sig+' <small>score '+s.score+'</small></p><p>'+say.join(' ')+'</p>'+s.why.map(show).join('<br>')+'</div>');
+ const next=[];if(r.r1)next.push('<b class="BUY">Upar:</b> '+show(r.r1)+' ke upar candle band ho aur volume badhe to tezi ko dam'+(r.r2?', agli rukavat '+show(r.r2):'')+'.');
+ if(r.s1)next.push('<b class="SELL">Neeche:</b> '+show(r.s1)+' ke neeche band ho to kamzori'+(r.s2?', agla farsh '+show(r.s2):'')+'.');
+ if(next.length)out.push(card('Aage kya dekhein',next.join('<br>')));
+ const L=F.filter(([k])=>['r2','r1','s1','s2','poc','vah','val'].includes(k)&&r[k]).map(([k,l])=>[l,r[k]]);if(p)L.push(['Abhi ka bhaav',p]);L.sort((a,b)=>b[1]-a[1]);
+ out.push(card('Level ki seedhi (upar se neeche)',table(['Level','Price','Bhaav se doori'],L.map(([l,v])=>{const row=[l,show(v),p?((v-p)/p*100).toFixed(2)+'%':'-'];if(l=='Abhi ka bhaav')row.cls='now';return row}))));
+ const M={db_volume:'Kul saude',db_delta:'Khareed minus bikri (andaaza)',cvd:'Delta ka jod',vol_sma:'21 candle ke ausat se tulna',r2:'Agli chhat',r1:'Paas ki chhat',s1:'Paas ka farsh',s2:'Agla farsh',poc:'Sabse zyada saude wala price',vah:'Value area ki upari seema',val:'Value area ki nichli seema',big_trend:'Bade timeframe ka rukh',tfm_delta:'Bade timeframe ki khareed/bikri',sthiti:'Dashboard ka ishara'};
+ out.push(card('Dashboard samjhein',table(['Cheez','Value','Matlab'],Object.keys(M).map(k=>[F.find(f=>f[0]==k)[1],show(r[k]),M[k]]))));
+ out.push(card('Candle ke number','<div class="f">'+F.slice(0,11).map(([k,l])=>'<div><label>'+l+'</label><br><b>'+show(r[k])+'</b></div>').join('')+'</div>'));
+ out.push(card('Ab tak ka data',table(['Saved','Chart time','Price','Delta','CVD','R1','S1','Signal'],[...same].reverse().map(x=>['saved_at','chart_time','price','delta','cvd','r1','s1','signal'].map(k=>show(x[k]))))));
+ out.push(spark(same,'price','Price'),spark(same,'cvd','CVD'));
+ out.push(card('Guide','Laal dabba bikri, hara khareed. Bhaari khareed ke baad bhi price upar na tike to savdhaan (absorption). Chalti candle ke number badalte hain, band hone ka intezaar karein. Stop-loss zaroor.'));
+ if(pic)out.push(card('Chuni hui pic','<img alt="chart" src="'+pic.src+'">'));
+ return out.join('')}
+function down(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click()}
+
+$('go').onclick=()=>{const r={};F.forEach(([k])=>{const v=$('i_'+k).value.trim();r[k]=TEXT.includes(k)?v.toUpperCase():num(v)});
+ if(!r.symbol){alert('Symbol bharein.');return}r.timeframe=r.timeframe||'?';r.saved_at=new Date().toLocaleString('sv');
+ let rows=load();const mine=x=>x.symbol==r.symbol&&x.timeframe==r.timeframe,slow=['D','W'].includes(r.timeframe);
+ const prev=rows.filter(x=>mine(x)&&(slow?period(x)<period(r):period(x)<=period(r))).pop(),s=signal(r,prev);r.signal=s.sig;r.score=s.score;
+ if(slow)rows=rows.filter(x=>!(mine(x)&&period(x)==period(r)));rows.push(r);rows.sort((a,b)=>(day(a)+a.saved_at).localeCompare(day(b)+b.saved_at));store(rows);
+ const body=report(r,s,rows.filter(mine));$('report').innerHTML='<button id="save">Report save karein</button>'+body;
+ $('save').onclick=()=>down(r.symbol+' '+day(r)+'.html','<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>'+show(r.symbol)+'</title><style>'+document.querySelector('style').textContent+'</style><main><h1>'+show(r.symbol)+' | '+show(r.timeframe)+' | '+r.saved_at+'</h1>'+body+'<p class="mu">Seekhne ke liye, salah nahi.</p></main>','text/html');
+ $('report').scrollIntoView()};
+$('csv').onclick=()=>{const k=['saved_at',...F.map(f=>f[0]),'signal','score'];down('delta_saathi.csv','\ufeff'+[k.join(','),...load().map(r=>k.map(c=>'"'+String(r[c]??'').replace(/"/g,'""')+'"').join(','))].join('\n'),'text/csv')};
+$('json').onclick=()=>down('delta_saathi_backup.json',JSON.stringify(load(),null,1),'application/json');
+$('restore').onchange=async e=>{try{const a=JSON.parse(await e.target.files[0].text());if(!Array.isArray(a)||!a.every(x=>x.symbol&&x.saved_at))throw 0;store(a);alert(a.length+' record wapas aa gaye.')}catch(x){alert('Ye Delta Saathi ka backup nahi hai.')}};
+</script></body></html>
