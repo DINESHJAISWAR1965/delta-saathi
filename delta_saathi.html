@@ -38,40 +38,54 @@ const load=()=>{try{return JSON.parse(localStorage.getItem(KEY))||mem}catch(e){r
 const store=a=>{mem=a;try{localStorage.setItem(KEY,JSON.stringify(a))}catch(e){alert('Browser mein save nahi hua. Backup download karein.')}};
 
 // pic ka tukda: ulta (safed par kaala), bada; grid=true ho to table ki lakeerein mitao
-function crop(x,y,w,h,s,grid){const c=document.createElement('canvas');c.width=w*s;c.height=h*s;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(pic,x,y,w,h,0,0,c.width,c.height);
- const d=g.getImageData(0,0,c.width,c.height),p=d.data,W=c.width,H=c.height,row=new Array(H).fill(0),col=new Array(W).fill(0),cy=i=>p[i]<110&&p[i+1]>110&&p[i+2]>130;
- if(grid)for(let j=0;j<H;j++)for(let i=0;i<W;i++)if(cy((j*W+i)*4)){row[j]++;col[i]++}
- for(let j=0;j<H;j++)for(let i=0;i<W;i++){const n=(j*W+i)*4,line=grid&&(row[j]>W*.5||col[i]>H*.5),v=line?255:255-Math.max(p[n],p[n+1],p[n+2]);p[n]=p[n+1]=p[n+2]=v}
+function crop(x,y,w,h,s,grid,gain=1,noRed){const c=document.createElement('canvas');c.width=w*s;c.height=h*s;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(pic,x,y,w,h,0,0,c.width,c.height);
+ const d=g.getImageData(0,0,c.width,c.height),p=d.data,W=c.width,H=c.height,row=new Array(H).fill(0),col=new Array(W).fill(0),lit=i=>Math.max(p[i],p[i+1],p[i+2])>45;
+ if(grid)for(let j=0;j<H;j++)for(let i=0;i<W;i++)if(lit((j*W+i)*4)){row[j]++;col[i]++}
+ for(let j=0;j<H;j++)for(let i=0;i<W;i++){const n=(j*W+i)*4,line=grid&&(row[j]>W*.85||col[i]>H*.85),v=line?255:255-Math.min(255,gain*Math.max(p[n],p[n+1],p[n+2]));p[n]=p[n+1]=p[n+2]=v}
  g.putImageData(d,0,0);return c}
+function noRedCrop(x,y,w,h,s){const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');g.drawImage(pic,x,y,w,h,0,0,c.width,c.height);const d=g.getImageData(0,0,c.width,c.height),p=d.data;for(let i=0;i<p.length;i+=4){const v=255-Math.min(255,1.7*(p[i]>p[i+1]*1.3?15:p[i+1]));p[i]=p[i+1]=p[i+2]=v}g.putImageData(d,0,0);const o=document.createElement('canvas');o.width=c.width*s;o.height=c.height*s;const q=o.getContext('2d');q.imageSmoothingQuality='high';q.drawImage(c,0,0,o.width,o.height);return o}
 async function ocr(c,psm){await worker.setParameters({tessedit_pageseg_mode:String(psm)});return (await worker.recognize(c)).data}
 // cyan frame wali tables dhoondo
 function tables(){const c=document.createElement('canvas'),W=c.width=pic.width,H=c.height=pic.height,g=c.getContext('2d',{willReadFrequently:true});g.drawImage(pic,0,0);
  const p=g.getImageData(0,0,W,H).data,T=[];
  for(let y=0;y<H;y++){let a=-1,best=[0,0];for(let x=Math.floor(W*.6);x<=W;x++){const n=(y*W+x)*4,on=x<W&&p[n]<110&&p[n+1]>130&&p[n+2]>150;if(on&&a<0)a=x;if(!on&&a>=0){if(x-a>best[1]-best[0])best=[a,x];a=-1}}
-  const[l,r]=best;if(r-l<W*.06)continue;let t=T.find(t=>Math.abs(t.l-l)<8&&Math.abs(t.r-r)<8&&y-t.b<W*.03);if(t){t.b=y;t.n++}else T.push({l,r,t:y,b:y,n:1})}
- return T.filter(t=>t.n>2)}
+  const[l,r]=best;if(r-l<W*.06)continue;const t=T[T.length-1];if(t&&y-t.b<=3)t.b=y;else T.push({l,r,t:y,b:y})}
+ // har table: upar ki cyan lakeer + neeche ki cyan lakeer
+ const out=[];for(let i=0;i+1<T.length;i++){const a=T[i],z=T[i+1];if(Math.abs(a.l-z.l)<8&&Math.abs(a.r-z.r)<8&&z.t-a.b>30){out.push({l:a.l,r:a.r,t:a.t,b:z.b});i++}}
+ return out}
 const NUMRE='([+-]?\\d[\\d,]*\\.?\\d*\\s?[KLMx]?)';
 const DB=[['tfm_delta','tfm\\s*delta(?:\\s*\\(.*?\\))?'],['db_volume','^\\W*volume'],['db_delta','^\\W*delta(?:\\s*\\(.*?\\))?'],['cvd','cvd(?:\\s*\\(.*?\\))?'],['vol_sma','sma\\s*21'],['r2','resistance\\s*2'],['r1','resistance\\s*[1Il|]'],['s1','support\\s*[1Il|]'],['s2','support\\s*2'],['poc','^\\W*poc'],['vah','^\\W*vah'],['val','^\\W*val\\b']];
-function parseTables(text,r){for(const l of text.split('\n')){for(const[k,re]of DB){const m=l.match(new RegExp(re+'[^\\d+-]*'+NUMRE,'i'));if(m&&!r[k]){r[k]=m[1].trim();break}}
+function parseTables(text,r){for(let l of text.split('\n')){l=l.replace(/-(?!\d)/g,' ');for(const[k,re]of DB){const m=l.match(new RegExp(re+'[^\\d+-]*'+NUMRE,'i'));if(m&&!r[k]){r[k]=m[1].trim().replace(/(\.\d\d)1\s?([KLM])$/,'$1$2');break}}
  let m=l.match(/bada\s*tfm.*?\b(UP|DOWN)\b/i);if(m)r.big_trend=m[1].toUpperCase();m=l.match(/STHITI\W+([A-Z]+)/i);if(m)r.sthiti=m[1].toUpperCase()}}
 
+async function cell(x,y,w,h,k){for(const z of[6,5,4,8]){const m=(await ocr(crop(x,y,w,h,z/k),7)).text.replace(/\s/g,'').match(/(\d+(?:\.\d+)?)([KLM])?/);if(!m)continue;let[,n,u]=m;
+ if(u&&!n.includes('.')&&n.length>2)n=n.slice(0,-2)+'.'+n.slice(-2);if(u&&/\.\d\d$/.test(n))return n+u;if(!u&&/\.00$/.test(n))return n}}
 async function read(){const r={},W=pic.width,H=pic.height,k=W/2576,T=tables();
  for(const t of T)parseTables((await ocr(crop(t.l,t.t,t.r-t.l,t.b-t.t+1,4/Math.max(1,k),true),6)).text,r);
- const top=(await ocr(crop(0,0,W*.4,62*k,3/k),6)).text;
- let m=top.match(/(\d{1,2} \w{3} \d{4}),? (\d{1,2})[:.](\d\d)/);if(m)r.chart_time=m[1]+' '+m[2]+':'+m[3];
- m=top.match(/([A-Z][A-Z0-9&-]{2,})\W+(1|3|5|15|30|60|D|W)\W+NSE/);if(m){r.symbol=m[1];r.timeframe=m[2]}
- for(const[key,t]of[['open','O'],['high','H'],['low','L'],['price','C']]){m=top.match(new RegExp('(?<![A-Z])'+t+'\\s?(\\d[\\d,]*\\.\\d\\d)'));if(m)r[key]=m[1]}
+ const head=(await ocr(crop(0,0,W*.4,30*k,3/k),6)).text;
+ for(const[z,gain]of[[3,1],[2.3,1.7],[4,1.7],[3,1.7],[2,1.7],[4,2.3],[4,0],[3,0],[5,0]]){
+ const top=(await ocr(gain?crop(0,28*k,W*.24,26*k,z/k,false,gain):noRedCrop(W*.06,28*k,W*.14,22*k,z/k),7)).text;
+ let m=head.match(/(\d{1,2} \w{3} \d{4}),? (\d{1,2})[:.](\d\d)/);if(m)r.chart_time=m[1]+' '+m[2]+':'+m[3];
+ m=top.match(/([A-Z][A-Z0-9&-]{2,})\W+(1|3|5|15|30|60|D|W)\W+NSE/);if(m){r.symbol=m[1].replace(/[-&]+$/,'');r.timeframe=m[2]}
+ for(const[key,t]of[['open','O'],['high','H'],['low','L'],['price','C']]){m=top.match(new RegExp('(?<![A-Z])'+'(?<![\\d.,])'.slice(0,0)+t+'\\s?(\\d[\\d,]*\\.\\d\\d)'));if(m)r[key]=m[1]}
+ // Open = line ka pehla number, jo Low aur High ke beech ho
+ const f=r.open||(top.match(/\d[\d,]*\.\d\d/)||[])[0];if(f&&r.low&&r.high&&!(num(f)>=num(r.low)&&num(f)<=num(r.high))||f&&!r.open){delete r.open;let t=f.replace(/,/g,'');while(+t>num(r.high)&&t.length>4)t=t.slice(1);if(+t>=num(r.low)&&+t<=num(r.high))r.open=t}
+ if(r.price&&r.open&&r.high&&r.low)break}
  const words=async(x,y,w,h,s,psm=11)=>(await ocr(crop(x,y,w,h,s),psm)).words.map(o=>({t:o.text.trim(),x:x+(o.bbox.x0+o.bbox.x1)/2/s,y:y+(o.bbox.y0+o.bbox.y1)/2/s}));
  // sabse daayin candle
  const right=T.length?Math.min(...T.map(t=>t.l)):W*.9;
  const v=(await words(W*.55,0,right-W*.55,H*.72,2/k)).filter(o=>/^volume$/i.test(o.t)).sort((a,b)=>b.x-a.x)[0];
- if(v){for(const[key,dx]of[['volume',0],['delta',51]]){const x=v.x+(dx-30)*k,t=(await ocr(crop(x,v.y+6*k,60*k,17*k,6/k),7)).text.replace(/\s/g,''),n=t.match(/\d+\.?\d*[KLM]?/);
-   if(n){let s=n[0];if(key=='delta'){const c=crop(x,v.y+6*k,60*k,17*k,1),g=c.getContext('2d');g.drawImage(pic,x,v.y+6*k,60*k,17*k,0,0,c.width,c.height);const p=g.getImageData(0,0,c.width,c.height).data;let red=0,gr=0;for(let i=0;i<p.length;i+=4){if(p[i]>150&&p[i+1]<110)red++;if(p[i+1]>110&&p[i]<90)gr++}if(red>gr)s='-'+s}r[key]=s}}
+ if(v){for(const[key,dx]of[['volume',0],['delta',51]]){const x=v.x+(dx-30)*k,y=v.y+3*k,w=60*k,h=11.5*k;let n=await cell(x,y,w,h,k)||await cell(x,y-1.5*k,w,h,k)||await cell(x+8*k,y,w-16*k,h,k);
+   if(!n)continue;if(key=='delta'){const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');g.drawImage(pic,x,y,w,h,0,0,w,h);const p=g.getImageData(0,0,c.width,c.height).data;let red=0,gr=0;for(let i=0;i<p.length;i+=4){if(p[i]>150&&p[i+1]<110)red++;if(p[i+1]>110&&p[i]<90)gr++}if(red>gr)n='-'+n}r[key]=n}
   // price axis se current price ki row
-  const ax=(await words(W*.95,H*.04,W*.05,H*.66,3/k)).filter(o=>/^\d[\d,]*\.\d\d$/.test(o.t)).map(o=>[o.y,num(o.t)]),price=num(r.price);
+  const ax=(await words(Math.max(W*.95,...T.map(t=>t.r+3*k)),H*.04,W-Math.max(W*.95,...T.map(t=>t.r+3*k)),H*.66,4/k)).filter(o=>/^\d[\d,]*\.\d\d$/.test(o.t)).map(o=>[o.y,num(o.t)]),price=num(r.price);
   const sl=[];ax.forEach((a,i)=>ax.slice(i+1).forEach(b=>Math.abs(b[0]-a[0])>5&&sl.push((b[1]-a[1])/(b[0]-a[0]))));
   if(price&&ax.length>2){const med=a=>a.sort((p,q)=>p-q)[a.length>>1],s=med(sl),c=med(ax.map(a=>a[1]-s*a[0])),y=(price-c)/s;
-   for(const[key,dx]of[['row_sell',0],['row_buy',51]]){const o=(await words(v.x+(dx-24)*k,y-28*k,48*k,56*k,5/k)).filter(o=>/^\d+\.\d\d[KLM]?$/.test(o.t)).sort((a,b)=>Math.abs(a.y-y)-Math.abs(b.y-y))[0];if(o)r[key]=o.t}}}
+   const top0=Math.round(v.y+25*k),H2=Math.round(H*.72-top0),x0=Math.round(v.x-45*k),w0=Math.round(140*k),cv=document.createElement('canvas');cv.width=w0;cv.height=H2;const g=cv.getContext('2d',{willReadFrequently:true});g.drawImage(pic,x0,top0,w0,H2,0,0,w0,H2);
+    const p=g.getImageData(0,0,w0,H2).data,edge=[];for(let j=0;j<H2;j++){let n=0;for(let i=0;i<w0;i++){const q=(j*w0+i)*4;if(p[q]>200&&p[q+1]>110&&p[q+1]<190&&p[q+2]<70)n++}if(n>w0*.4)edge.push(j)}
+    const h=edge.length?edge[edge.length-1]-edge[0]+1:0;
+    if(h>15*k&&h<80*k){const t0=top0+edge[0],yy=t0+h*Math.floor((y-t0)/h)+h/2;for(const[key,dx]of[['row_sell',0],['row_buy',51]]){const x=v.x+(dx-24)*k,n=await cell(x,yy-8*k,48*k,16*k,k)||await cell(x+6*k,yy-7*k,36*k,14*k,k);if(n)r[key]=n}}}}
+ for(const key of['r2','r1','s1','s2','poc','vah','val']){const p=num(r.price)||num(r.r1);if(p&&/^\d+$/.test(r[key]||'')&&+r[key]>p*3)r[key]=String(r[key]/10)}
  return r}
 
 function form(r){$('fields').innerHTML=F.map(([k,l])=>'<div><label for="i_'+k+'">'+l+'</label><input id="i_'+k+'" value="'+(r[k]?show(String(r[k])):'')+'" class="'+(r[k]?'':'miss')+'"></div>').join('');$('form').hidden=false}
