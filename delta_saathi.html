@@ -123,8 +123,14 @@ function signal(r,prev){let score=0;const why=[],add=(n,t)=>{score+=n;why.push((
 
 const card=(t,b)=>'<div class="card"><h3>'+t+'</h3>'+b+'</div>';
 const table=(h,rows)=>'<table><tr>'+h.map(x=>'<th>'+x+'</th>').join('')+'</tr>'+rows.map(r=>'<tr'+(r.cls?' class="'+r.cls+'"':'')+'>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</table>';
-function spark(a,key,t){const v=a.map(x=>x[key]).filter(x=>x!=null);if(v.length<2)return card(t,'Kam se kam 2 pic chahiye.');const lo=Math.min(...v),h=Math.max(...v)-lo||1;
- return card(t,'<svg viewBox="0 0 600 120" width="100%" height="70" preserveAspectRatio="none"><polyline fill="none" stroke="#3fe0e8" stroke-width="2" vector-effect="non-scaling-stroke" points="'+v.map((x,i)=>i*600/(v.length-1)+','+(110-(x-lo)*100/h)).join(' ')+'"/></svg>'+show(v[0])+' se '+show(v[v.length-1]))}
+const ts=x=>Date.parse(x.chart_time)||Date.parse(String(x.saved_at).replace(' ','T'))||0;
+function spark(a,key,t){const d=a.filter(x=>x[key]!=null&&x[key]!=='');if(d.length<2)return card(t,'Kam se kam 2 pic chahiye.');
+ const v=d.map(x=>+x[key]),lo=Math.min(...v),h=Math.max(...v)-lo||1,X=i=>50+i*600/(d.length-1),Y=n=>150-(n-lo)*110/h,col=(p,q)=>q>p?'#22c99a':q<p?'#ff5d6c':'#8fadb0';
+ let g='';for(let i=1;i<v.length;i++)g+='<line x1="'+X(i-1)+'" y1="'+Y(v[i-1])+'" x2="'+X(i)+'" y2="'+Y(v[i])+'" stroke="'+col(v[i-1],v[i])+'" stroke-width="3"/>';
+ d.forEach((x,i)=>{const tip=(x.chart_time||x.saved_at)+' | '+t+' '+show(v[i])+(i?' ('+(v[i]>v[i-1]?'▲ ':v[i]<v[i-1]?'▼ ':'')+show(Math.round((v[i]-v[i-1])*100)/100)+')':'');
+  g+='<circle cx="'+X(i)+'" cy="'+Y(v[i])+'" r="6" fill="'+col(i?v[i-1]:v[i],v[i])+'" data-tip="'+show(tip)+'" style="cursor:pointer"><title>'+show(tip)+'</title></circle>';
+  if(d.length<=8||i==0||i==d.length-1)g+='<text x="'+X(i)+'" y="'+(Y(v[i])-12)+'" fill="#eaf6f6" font-size="13" text-anchor="middle">'+show(v[i])+'</text>'});
+ return card(t,'<svg viewBox="0 0 700 170" width="100%">'+g+'</svg><div class="tip mu">Point par mouse le jaayein ya tap karein.</div>')}
 function report(r,s,same){const p=r.price,out=[];
  const say=[];if(r.delta!=null)say.push('Is candle mein '+(r.delta>0?'khareedar':'bechne wale')+' aage hain.');
  if(r.vol_sma!=null)say.push('Volume ausat ka '+r.vol_sma+' guna hai'+(r.vol_sma<1?', yaani abhi dam kam hai.':r.vol_sma>1.5?', yaani zor ka hai.':'.'));
@@ -178,18 +184,20 @@ async function readStore(sym){if(!dir)return[];const o={mode:'readwrite'};
  return fromCsv(await(await h.getFile()).text()).map(fixRow)}
 async function writeStore(sym,a){const w=await(await dir.getFileHandle(fileName(sym),{create:true})).createWritable();await w.write(toCsv(a));await w.close()}
 // browser aur CSV ke record jodo, dohraav hatao
-function merge(a,b){const m=new Map();[...a,...b].forEach(x=>m.set([x.symbol,x.timeframe,['D','W'].includes(x.timeframe)?period(x):x.saved_at].join('|'),[m.get([x.symbol,x.timeframe,['D','W'].includes(x.timeframe)?period(x):x.saved_at].join('|')),x].filter(Boolean).sort((p,q)=>p.saved_at.localeCompare(q.saved_at)).pop()));return[...m.values()]}
+function merge(a,b){const m=new Map();[...a,...b].forEach(x=>{const k=[x.symbol,x.timeframe,String(x.chart_time||x.saved_at).toUpperCase()].join('|'),o=m.get(k);if(!o||o.saved_at<=x.saved_at)m.set(k,x)});return[...m.values()].sort((p,q)=>ts(p)-ts(q))}
 
 function compare(a,r){if(!a)return card('Pichhli baar se badlav','Is share ka koi purana record nahi mila.');
  return card('Pichhli baar se badlav ('+show(a.chart_time||a.saved_at)+')',table(['Cheez','Tab','Ab','Farq'],[['price','Bhaav'],['volume','Volume'],['delta','Delta'],['cvd','CVD'],['vol_sma','Vol/SMA21']].map(([k,l])=>[l,show(a[k]),show(r[k]),a[k]!=null&&a[k]!==''&&r[k]!=null?(r[k]>a[k]?'▲ ':r[k]<a[k]?'▼ ':'')+show(Math.round((r[k]-a[k])*100)/100):'-'])))}
+const tipShow=e=>{const c=e.target.closest&&e.target.closest('[data-tip]');if(c)c.closest('.card').querySelector('.tip').textContent=c.dataset.tip};
+addEventListener('mouseover',tipShow);addEventListener('click',tipShow);
 $('go').onclick=async()=>{const r={};F.forEach(([k])=>{const v=$('i_'+k).value.trim();r[k]=TEXT.includes(k)?v.toUpperCase():num(v)});
  if(!r.symbol){alert('Symbol bharein.');return}r.timeframe=r.timeframe||'?';r.saved_at=new Date().toLocaleString('sv');
  let old=[],ok=!!dir,warn='';try{old=await readStore(r.symbol)}catch(e){ok=false;warn='Store folder se data nahi padha gaya ('+e.message+'). CSV ko chheda nahi gaya.'}
  let rows=merge(load().map(fixRow),old);
  // pichhli baar ka record (usi din ka bhi)
- const last=rows.filter(x=>x.symbol==r.symbol&&x.timeframe==r.timeframe&&period(x)<=period(r)).sort((a,b)=>a.saved_at.localeCompare(b.saved_at)).pop();const mine=x=>x.symbol==r.symbol&&x.timeframe==r.timeframe,slow=['D','W'].includes(r.timeframe);
+ const last=rows.filter(x=>x.symbol==r.symbol&&x.timeframe==r.timeframe&&ts(x)<ts({...r,saved_at:new Date().toLocaleString('sv')})).pop();const mine=x=>x.symbol==r.symbol&&x.timeframe==r.timeframe,slow=['D','W'].includes(r.timeframe);
  const prev=rows.filter(x=>mine(x)&&(slow?period(x)<period(r):period(x)<=period(r))).pop(),s=signal(r,prev);r.signal=s.sig;r.score=s.score;
- if(slow)rows=rows.filter(x=>!(mine(x)&&period(x)==period(r)));rows.push(r);rows.sort((a,b)=>(day(a)+a.saved_at).localeCompare(day(b)+b.saved_at));store(rows);
+ rows=rows.filter(x=>!(mine(x)&&r.chart_time&&String(x.chart_time).toUpperCase()==r.chart_time));rows.push(r);rows.sort((a,b)=>ts(a)-ts(b));store(rows);
  if(ok)try{await writeStore(r.symbol,rows.filter(x=>x.symbol==r.symbol));warn=fileName(r.symbol)+' se '+old.length+' purana record liya aur file save ho gayi.'}catch(e){warn='CSV save nahi hui. Excel mein khuli ho to band karke dobara button dabayein.'}
  if(warn)$('dirmsg').textContent=warn;
  const body=compare(last,r)+report(r,s,rows.filter(mine));$('report').innerHTML='<button id="save">Report save karein</button>'+body;
