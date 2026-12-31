@@ -20,7 +20,7 @@ table{width:100%;border-collapse:collapse}td,th{border:1px solid var(--ln);paddi
 .ft .ai{color:var(--c);font-size:18px;font-style:italic;margin:10px 0}.ft a{display:inline-block;background:var(--g);color:#04181b;border-radius:30px;padding:8px 22px;font:700 17px system-ui;text-decoration:none}
 @keyframes chamak{to{background-position:-250% 0}}@media(prefers-reduced-motion:reduce){.ft .n,.ft .b{animation:none}}
 </style></head><body><main>
-<h1>Delta Saathi</h1>
+<h1>Delta Saathi <small class="mu">version 7</small></h1>
 <div class="mu">Footprint chart ki pic lagaiye. Pic aapke browser mein hi padhi jaati hai.</div>
 <div class="card drop"><p>Screenshot chunein, yahan kheench kar chhodein, ya Ctrl+V dabayein.</p><input type="file" id="file" accept="image/*"></div>
 <div class="card"><button id="pick">Store folder chunein</button> <span id="dirmsg" class="mu">Folder nahi chuna: data sirf browser mein rahega.</span></div>
@@ -28,8 +28,8 @@ table{width:100%;border-collapse:collapse}td,th{border:1px solid var(--ln);paddi
 <div class="card" id="form" hidden><h3>Number jaanchein aur sudharein</h3><div class="f" id="fields"></div>
 <p class="mu">Peele khane padhe nahi gaye.</p><button id="go">Sahi hai, report banao</button></div>
 <div id="report"></div>
-<div class="card"><h3>Saved data</h3><button id="csv">CSV download</button><button id="json">Backup (JSON) download</button>
-<p>Backup wapas lagayein: <input type="file" id="restore" accept=".json"></p></div>
+<div class="card"><h3>Saved data</h3><button id="csv">Saari CSV folder mein save</button><button id="json">Backup (JSON) folder mein save</button>
+<p>Purani CSV ya backup (JSON) lagayein: <input type="file" id="restore" accept=".csv,.json" multiple></p></div>
 <div class="ft" id="ft"><div class="mu">Concept</div><div class="n">DINESH JAISWAR</div><div class="b">BCUBE INVESTMENT</div>
 <div class="ai">Written &amp; developed with Claude AI (Anthropic)</div><a href="tel:7000816068">📞 7000816068</a>
 <p class="mu">Sirf seekhne ke liye. Ye buy/sell/hold ki salah nahi hai. Hum SEBI registered nahi hain.</p></div>
@@ -157,7 +157,12 @@ function report(r,s,same){const p=r.price,out=[];
  out.push(card('Guide','Laal dabba bikri, hara khareed. Bhaari khareed ke baad bhi price upar na tike to savdhaan (absorption). Chalti candle ke number badalte hain, band hone ka intezaar karein. Stop-loss zaroor.'));
  if(pic)out.push(card('Chuni hui pic','<img alt="chart" src="'+pic.src+'">'));
  return out.join('')}
-function down(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click()}
+async function down(name,text,type){name=name.replace(/[\\\/:*?"<>|]/g,'_');
+ if(window.showDirectoryPicker||dir){if(!dir)await $('pick').onclick();if(!dir){alert('Folder nahi chuna, isliye file save nahi hui.');return}
+  try{const o={mode:'readwrite'};if(dir.queryPermission&&await dir.queryPermission(o)!='granted'&&await dir.requestPermission(o)!='granted')throw 0;
+   const w=await(await dir.getFileHandle(name,{create:true})).createWritable();await w.write(text);await w.close();alert(name+' "'+dir.name+'" folder mein save ho gayi.')}
+  catch(e){alert(name+' save nahi hui. File Excel mein khuli ho to band karein, ya folder dobara chunein.')}return}
+ alert('Is browser mein folder suvidha nahi hai, file Downloads mein jayegi.');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click()}
 
 // ---------- Store folder: har symbol ki alag CSV ----------
 let dir=null;const COLS=['saved_at',...F.map(f=>f[0]),'signal','score'];
@@ -200,10 +205,12 @@ $('go').onclick=async()=>{const r={};F.forEach(([k])=>{const v=$('i_'+k).value.t
  rows=rows.filter(x=>!(mine(x)&&r.chart_time&&String(x.chart_time).toUpperCase()==r.chart_time));rows.push(r);rows.sort((a,b)=>ts(a)-ts(b));store(rows);
  if(ok)try{await writeStore(r.symbol,rows.filter(x=>x.symbol==r.symbol));warn=fileName(r.symbol)+' se '+old.length+' purana record liya aur file save ho gayi.'}catch(e){warn='CSV save nahi hui. Excel mein khuli ho to band karke dobara button dabayein.'}
  if(warn)$('dirmsg').textContent=warn;
- const body=compare(last,r)+report(r,s,rows.filter(mine));$('report').innerHTML='<button id="save">Report save karein</button>'+body;
+ const src=!dir?'<b class="HOLD">Store folder nahi chuna hai, isliye MEDANTA jaisi CSV nahi padhi gayi.</b> Upar "Store folder chunein" dabayein ya neeche purani CSV lagayein, phir report dobara banayein.':show(warn);
+ const body=card('Purana data',src.replace('MEDANTA',show(r.symbol))+'<br>Is share ke kul record: '+rows.filter(mine).length)+compare(last,r)+report(r,s,rows.filter(mine));$('report').innerHTML='<button id="save">Report save karein</button>'+body;
  $('save').onclick=()=>down(r.symbol+' '+day(r)+'.html','<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>'+show(r.symbol)+'</title><style>'+document.querySelector('style').textContent+'</style><main><h1>'+show(r.symbol)+' | '+show(r.timeframe)+' | '+r.saved_at+'</h1>'+body+$('ft').outerHTML+'</main>','text/html');
  $('report').scrollIntoView()};
 $('csv').onclick=()=>{const k=['saved_at',...F.map(f=>f[0]),'signal','score'];down('delta_saathi.csv','\ufeff'+[k.join(','),...load().map(r=>k.map(c=>'"'+String(r[c]??'').replace(/"/g,'""')+'"').join(','))].join('\n'),'text/csv')};
 $('json').onclick=()=>down('delta_saathi_backup.json',JSON.stringify(load(),null,1),'application/json');
-$('restore').onchange=async e=>{try{const a=JSON.parse(await e.target.files[0].text());if(!Array.isArray(a)||!a.every(x=>x.symbol&&x.saved_at))throw 0;store(a);alert(a.length+' record wapas aa gaye.')}catch(x){alert('Ye Delta Saathi ka backup nahi hai.')}};
+$('restore').onchange=async e=>{let all=[],n=0;for(const f of e.target.files){try{const t=await f.text(),a=/\.csv$/i.test(f.name)?fromCsv(t):JSON.parse(t);if(!a.every(x=>x.symbol&&x.saved_at))throw 0;all=all.concat(a.map(fixRow));n+=a.length}catch(x){alert(f.name+': ye Delta Saathi ka data nahi hai.')}}
+ if(n){store(merge(load().map(fixRow),all));alert(n+' purane record jud gaye. Ab report banayein.')}};
 </script></body></html>
