@@ -160,6 +160,11 @@ function fromCsv(t){const R=[];let row=[],v='',q=false;t=t.replace(/^\ufeff/,'')
  if(q){if(c=='"'){if(t[i+1]=='"'){v+='"';i++}else q=false}else v+=c}else if(c=='"')q=true;else if(c==','){row.push(v);v=''}else if(c=='\n'){row.push(v);R.push(row);row=[];v=''}else if(c!='\r')v+=c}
  if(v||row.length){row.push(v);R.push(row)}const h=R.shift()||[];if(h[0]!='saved_at'||!h.includes('symbol'))throw new Error('CSV ka format badla hua hai');
  return R.filter(x=>x.length>1).map(x=>Object.fromEntries(h.map((k,i)=>[k,['saved_at','signal',...TEXT].includes(k)?x[i]||'':num(x[i])])))}
+const MON='JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ');
+function fixRow(r){const two=n=>String(n).padStart(2,'0'),cut=t=>{let m=String(t).trim().match(/^(\d{4})-(\d\d?)-(\d\d?)(?:[ T](.*))?$/),y,mo,d,time;
+  if(m)[,y,mo,d,time]=m;else{m=String(t).trim().match(/^(\d\d?)[-\/ ](\d\d?|[A-Za-z]{3})[-\/ ](\d{4}|\d\d)(?:,? (.*))?$/);if(!m)return null;[,d,mo,y,time]=m;if(isNaN(mo))mo=MON.indexOf(mo.toUpperCase())+1;else if(+mo>12)[d,mo]=[mo,d];if(y.length<3)y='20'+y}
+  return mo>=1&&mo<=12?{y,mo:+mo,d:+d,time:(time||'').trim()}:null};
+ const a=cut(r.saved_at),c=cut(r.chart_time);if(a)r.saved_at=a.y+'-'+two(a.mo)+'-'+two(a.d)+' '+a.time;if(c)r.chart_time=two(c.d)+' '+MON[c.mo-1]+' '+c.y+' '+c.time;return r}
 const idb=()=>new Promise((ok,no)=>{const q=indexedDB.open(KEY,1);q.onupgradeneeded=()=>q.result.createObjectStore('s');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
 const dirName=()=>$('dirmsg').textContent='Store folder: '+dir.name;
 idb().then(db=>{const q=db.transaction('s').objectStore('s').get('dir');q.onsuccess=()=>{if(q.result&&!dir){dir=q.result;dirName()}}}).catch(()=>{});
@@ -170,20 +175,24 @@ const fileName=sym=>sym.replace(/[^A-Z0-9&-]/g,'_')+'.csv';
 async function readStore(sym){if(!dir)return[];const o={mode:'readwrite'};
  if(dir.queryPermission&&await dir.queryPermission(o)!='granted'&&await dir.requestPermission(o)!='granted')throw new Error('folder ki ijazat nahi mili');
  let h;try{h=await dir.getFileHandle(fileName(sym))}catch(e){if(e.name=='NotFoundError')return[];throw e}
- return fromCsv(await(await h.getFile()).text())}
+ return fromCsv(await(await h.getFile()).text()).map(fixRow)}
 async function writeStore(sym,a){const w=await(await dir.getFileHandle(fileName(sym),{create:true})).createWritable();await w.write(toCsv(a));await w.close()}
 // browser aur CSV ke record jodo, dohraav hatao
 function merge(a,b){const m=new Map();[...a,...b].forEach(x=>m.set([x.symbol,x.timeframe,['D','W'].includes(x.timeframe)?period(x):x.saved_at].join('|'),[m.get([x.symbol,x.timeframe,['D','W'].includes(x.timeframe)?period(x):x.saved_at].join('|')),x].filter(Boolean).sort((p,q)=>p.saved_at.localeCompare(q.saved_at)).pop()));return[...m.values()]}
 
+function compare(a,r){if(!a)return card('Pichhli baar se badlav','Is share ka koi purana record nahi mila.');
+ return card('Pichhli baar se badlav ('+show(a.chart_time||a.saved_at)+')',table(['Cheez','Tab','Ab','Farq'],[['price','Bhaav'],['volume','Volume'],['delta','Delta'],['cvd','CVD'],['vol_sma','Vol/SMA21']].map(([k,l])=>[l,show(a[k]),show(r[k]),a[k]!=null&&a[k]!==''&&r[k]!=null?(r[k]>a[k]?'▲ ':r[k]<a[k]?'▼ ':'')+show(Math.round((r[k]-a[k])*100)/100):'-'])))}
 $('go').onclick=async()=>{const r={};F.forEach(([k])=>{const v=$('i_'+k).value.trim();r[k]=TEXT.includes(k)?v.toUpperCase():num(v)});
  if(!r.symbol){alert('Symbol bharein.');return}r.timeframe=r.timeframe||'?';r.saved_at=new Date().toLocaleString('sv');
  let old=[],ok=!!dir,warn='';try{old=await readStore(r.symbol)}catch(e){ok=false;warn='Store folder se data nahi padha gaya ('+e.message+'). CSV ko chheda nahi gaya.'}
- let rows=merge(load(),old);const mine=x=>x.symbol==r.symbol&&x.timeframe==r.timeframe,slow=['D','W'].includes(r.timeframe);
+ let rows=merge(load().map(fixRow),old);
+ // pichhli baar ka record (usi din ka bhi)
+ const last=rows.filter(x=>x.symbol==r.symbol&&x.timeframe==r.timeframe&&period(x)<=period(r)).sort((a,b)=>a.saved_at.localeCompare(b.saved_at)).pop();const mine=x=>x.symbol==r.symbol&&x.timeframe==r.timeframe,slow=['D','W'].includes(r.timeframe);
  const prev=rows.filter(x=>mine(x)&&(slow?period(x)<period(r):period(x)<=period(r))).pop(),s=signal(r,prev);r.signal=s.sig;r.score=s.score;
  if(slow)rows=rows.filter(x=>!(mine(x)&&period(x)==period(r)));rows.push(r);rows.sort((a,b)=>(day(a)+a.saved_at).localeCompare(day(b)+b.saved_at));store(rows);
- if(ok)try{await writeStore(r.symbol,rows.filter(x=>x.symbol==r.symbol));warn=fileName(r.symbol)+' Store folder mein save ho gayi.'}catch(e){warn='CSV save nahi hui. Excel mein khuli ho to band karke dobara button dabayein.'}
+ if(ok)try{await writeStore(r.symbol,rows.filter(x=>x.symbol==r.symbol));warn=fileName(r.symbol)+' se '+old.length+' purana record liya aur file save ho gayi.'}catch(e){warn='CSV save nahi hui. Excel mein khuli ho to band karke dobara button dabayein.'}
  if(warn)$('dirmsg').textContent=warn;
- const body=report(r,s,rows.filter(mine));$('report').innerHTML='<button id="save">Report save karein</button>'+body;
+ const body=compare(last,r)+report(r,s,rows.filter(mine));$('report').innerHTML='<button id="save">Report save karein</button>'+body;
  $('save').onclick=()=>down(r.symbol+' '+day(r)+'.html','<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>'+show(r.symbol)+'</title><style>'+document.querySelector('style').textContent+'</style><main><h1>'+show(r.symbol)+' | '+show(r.timeframe)+' | '+r.saved_at+'</h1>'+body+$('ft').outerHTML+'</main>','text/html');
  $('report').scrollIntoView()};
 $('csv').onclick=()=>{const k=['saved_at',...F.map(f=>f[0]),'signal','score'];down('delta_saathi.csv','\ufeff'+[k.join(','),...load().map(r=>k.map(c=>'"'+String(r[c]??'').replace(/"/g,'""')+'"').join(','))].join('\n'),'text/csv')};
